@@ -30,7 +30,8 @@ src/
 │   ├── border-stars.webp  # Animated portrait frame (56 frames), corners fitted to the photo
 │   └── grain.png          # 128px noise tile over the background
 ├── components/
-│   └── SignalBackground.tsx  # Generated SVG background: mesh layer + accent layer (reticles, stars)
+│   ├── SignalBackground.tsx  # Background layers: water mesh canvas + SVG accents (reticles, stars)
+│   └── waterMesh.ts          # The mesh: height map, wave simulation, WebGL drawing, pointer input
 ├── hooks/
 │   └── useScramble.ts
 ├── styles/
@@ -53,14 +54,17 @@ The locked design and every rejected round are in `design/canvas/2026-11-03-purp
 locked component and stylesheet saved as `*.LOCKED-2026-11-03.*.txt`. Check the "Rejected, do not bring
 back" notes there before proposing a look.
 
-- **Background (`SignalBackground.tsx`):** a low-poly mesh lifted by a ridged, faceted height map. The mesh
-  lines are an SVG mask over static colour fields (vintage lavender `#A167A5` base, lavender veil `#E8D7F1`
-  centre, thistle `#D3BCCC` lower left, indigo velvet `#4A306D` right), with a blurred copy for glow. Small
-  target reticles and a sparse scatter of mixed-style stars sit on a second SVG layer that drifts against the
-  mesh, kept out of `COPY_ZONES`, which are measured from the rendered page at both design windows. Re-measure
-  them if the layout moves. Everything is generated once at load; layers drift with `transform` only, so
-  nothing repaints per frame. Keep it that way. The ruby/grey/snow version is saved in the canvas as
-  `SignalBackground.r70.tsx.txt`.
+- **Background (`SignalBackground.tsx`, `waterMesh.ts`):** one low-poly mesh lifted by a ridged, faceted height
+  map, lit from the upper left, with ridges that hide what is behind them. It is drawn with WebGL in the lavender
+  palette (vintage lavender `#A167A5` base, lavender veil `#E8D7F1` centre, thistle `#D3BCCC` lower left, indigo
+  on the right); only the lines carry colour. Small target reticles and a sparse scatter of mixed-style stars sit
+  on an SVG layer that drifts against the mesh, kept out of `COPY_ZONES`, which are measured from the rendered
+  page at both design windows. Re-measure them if the layout moves.
+- **Water:** the pointer or a finger ripples the mesh through a small wave simulation. The feel is set by the
+  constants at the top of `waterMesh.ts`. Keep it subtle, with no springy rebound and no echo off the edges. The
+  mesh is redrawn only while it is rippling, and never ripples under `prefers-reduced-motion`; otherwise the
+  layers only drift with `transform`. Keep it that way. Earlier versions are saved in the canvas
+  (`SignalBackground.r73` is the flat SVG mesh, `r75` the torn sheets).
 - **Colours:** two text colours, `--text` and `--text-muted` on `:root`.
 - **Type:** two sizes. Display `2rem` (1.75rem on phone) for the name, "I make stuff →" and project titles;
   labels `0.75rem` at weight 400 with `.12em` tracking. Footer data (IP, location, clock) is IBM Plex Mono.

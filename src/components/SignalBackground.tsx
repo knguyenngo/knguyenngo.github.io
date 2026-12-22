@@ -1,66 +1,12 @@
-// Hand-built page background: a low-poly 3D mesh — a triangulated grid lifted by a ridged, faceted height
-// map into sharp creases and flat planes, coloured from a lavender and indigo palette, with target reticles
-// and a few stars as accents.
+import { useEffect, useRef } from 'react';
+import { hash, startWater } from './waterMesh';
+
+// Page background: a lit low-poly mesh that ripples under the pointer (waterMesh.ts), with target reticles and a
+// few stars as accents.
 // The dot-matrix screen texture over the whole page lives in CSS (.portfolio-shell::after).
-// The mesh and the accents are two static <svg> layers drifting against each other on the compositor, so
-// nothing repaints per frame.
+// Both layers drift on the compositor. The mesh is only redrawn while it is rippling.
 
 const VIEW = '0 0 1600 1000';
-
-// Deterministic hash for lattice corners, so the warp is the same every visit.
-function hash(x: number, y: number, seed: number) {
-  const h = Math.sin(x * 127.1 + y * 311.7 + seed * 74.7) * 43758.5453;
-  return h - Math.floor(h);
-}
-
-// Faceted value noise in [-1, 1]: lattice values blended linearly, so the surface is made of flat planes
-// that meet at hard edges instead of rolling smoothly.
-function noise(x: number, y: number, seed: number) {
-  const xi = Math.floor(x);
-  const yi = Math.floor(y);
-  const fx = x - xi;
-  const fy = y - yi;
-  const top = hash(xi, yi, seed) + (hash(xi + 1, yi, seed) - hash(xi, yi, seed)) * fx;
-  const bottom = hash(xi, yi + 1, seed) + (hash(xi + 1, yi + 1, seed) - hash(xi, yi + 1, seed)) * fx;
-  return (top + (bottom - top) * fy) * 2 - 1;
-}
-
-// Ridged: folding the noise at zero turns every crossing into a knife-edge crease.
-function height(x: number, y: number) {
-  const ridge = (n: number) => 1 - Math.abs(n);
-  return ridge(noise(x, y, 3)) * 0.7 + ridge(noise(x * 2.3 + 4.1, y * 2.3 + 7.7, 9)) * 0.3;
-}
-
-// Low-poly surface: a coarse grid of nodes lifted by the height map and seen at a slight oblique angle,
-// joined by straight edges into triangles. Even spacing keeps it reading as a 3D mesh, not a scribble.
-const GAP = 30;
-const LIFT = 170;
-const LEAN = 0.2;
-const SCALE = 1 / 190;
-const MARGIN = 120;
-
-const cols = Math.ceil((1600 + 2 * MARGIN) / GAP);
-const rows = Math.ceil((1000 + 2 * MARGIN) / GAP);
-
-const NODES = Array.from({ length: rows + 1 }, (_, r) =>
-  Array.from({ length: cols + 1 }, (_, c) => {
-    const x = -MARGIN + c * GAP;
-    const y = -MARGIN + r * GAP;
-    const h = height(x * SCALE, y * SCALE) * LIFT;
-    return `${Math.round(x + h * LEAN)} ${Math.round(y - h)}`;
-  }),
-);
-
-const ROW_LINES = NODES.map((row) => `M${row.join('L')}`).join('');
-const COLUMN_LINES = NODES[0].map((_, c) => `M${NODES.map((row) => row[c]).join('L')}`).join('');
-// One diagonal per cell, alternating direction, splits each quad into the triangles of a low-poly mesh.
-const DIAGONALS = NODES.slice(0, -1)
-  .flatMap((row, r) =>
-    row
-      .slice(0, -1)
-      .map((node, c) => ((r + c) % 2 ? `M${node}L${NODES[r + 1][c + 1]}` : `M${row[c + 1]}L${NODES[r + 1][c]}`)),
-  )
-  .join('');
 
 // Copy zones (viewBox units): where stars and reticles may not sit. Measured from the rendered page at the
 // 1786×1024 and 390×844 design windows, padded for the accent drift and the marks' own size. Re-measure if the
@@ -254,59 +200,45 @@ const SPARSE_DRAWN = sparse.map(({ x, y, r }, n) => drawStar(x, y, r, n + 500));
 const STAR_FILL = SPARSE_DRAWN.map((d) => d.fill).join('');
 const STAR_OUTLINE = SPARSE_DRAWN.map((d) => d.line).join('');
 
-// Colour fields for the mesh, from the palette Lavender Veil #E8D7F1, Thistle #D3BCCC, Vintage Lavender
-// #A167A5, Indigo Velvet #4A306D: a vintage lavender base, veil through the middle (so the phone's centre
-// strip gets colour), thistle lower left, and indigo deepening the right.
-const MESH_FIELDS = [
-  { id: 'mesh-veil', colour: '#E8D7F1', x: 800, y: 380, r: 560 },
-  { id: 'mesh-thistle', colour: '#D3BCCC', x: 180, y: 820, r: 600 },
-  { id: 'mesh-indigo-top', colour: '#4A306D', x: 1520, y: 120, r: 620 },
-  { id: 'mesh-indigo-low', colour: '#4A306D', x: 1450, y: 980, r: 520 },
-];
+function WaterMesh() {
+  const canvas = useRef<HTMLCanvasElement>(null);
+
+  useEffect(() => {
+    const element = canvas.current;
+    if (!element) return;
+    let stop = startWater(element);
+    // Phones can drop the graphics context while the tab is in the background; start again when it returns.
+    const onLost = (event: Event) => {
+      event.preventDefault();
+      stop();
+    };
+    const onRestored = () => {
+      stop = startWater(element);
+    };
+    element.addEventListener('webglcontextlost', onLost);
+    element.addEventListener('webglcontextrestored', onRestored);
+    return () => {
+      stop();
+      element.removeEventListener('webglcontextlost', onLost);
+      element.removeEventListener('webglcontextrestored', onRestored);
+    };
+  }, []);
+
+  return <canvas ref={canvas} className="signal-layer signal-layer--web" />;
+}
 
 export function SignalBackground() {
   return (
     <div className="signal-bg" aria-hidden="true">
-      <svg className="signal-layer signal-layer--web" viewBox={VIEW} preserveAspectRatio="xMidYMid slice">
-        <defs>
-          {/* Neon glow: a blurred copy of the mesh under the crisp one. Static, so the blur is rasterised once. */}
-          <filter id="mesh-glow" x="-5%" y="-5%" width="110%" height="110%">
-            <feGaussianBlur stdDeviation="3.5" />
-          </filter>
-          {/* Colour for the mesh: the palette fields below, spread across the page. The mesh lines are a stencil
-              over this layer, so the colour shifts along each line. */}
-          {MESH_FIELDS.map(({ id, colour, x, y, r }) => (
-            <radialGradient key={id} id={id} gradientUnits="userSpaceOnUse" cx={x} cy={y} r={r}>
-              <stop offset="0" stopColor={colour} />
-              <stop offset="1" stopColor={colour} stopOpacity="0" />
-            </radialGradient>
-          ))}
-          <g id="mesh-colour">
-            <rect x="-200" y="-200" width="2000" height="1400" fill="#A167A5" />
-            {MESH_FIELDS.map(({ id }) => (
-              <rect key={id} x="-200" y="-200" width="2000" height="1400" fill={`url(#${id})`} />
-            ))}
-          </g>
-          <mask id="mesh-glow-mask" maskUnits="userSpaceOnUse" x="-200" y="-200" width="2000" height="1400">
-            <g fill="none" stroke="#fff" strokeWidth="3" filter="url(#mesh-glow)" opacity=".62">
-              <path d={ROW_LINES} />
-              <path d={COLUMN_LINES} />
-            </g>
-          </mask>
-          <mask id="mesh-line-mask" maskUnits="userSpaceOnUse" x="-200" y="-200" width="2000" height="1400">
-            <g fill="none" stroke="#fff" strokeWidth="1" vectorEffect="non-scaling-stroke">
-              <path d={ROW_LINES} opacity=".8" />
-              <path d={COLUMN_LINES} opacity=".68" />
-              <path d={DIAGONALS} opacity=".3" />
-            </g>
-          </mask>
-        </defs>
-        <use href="#mesh-colour" mask="url(#mesh-glow-mask)" />
-        <use href="#mesh-colour" mask="url(#mesh-line-mask)" />
-      </svg>
+      <WaterMesh />
 
       {/* Stars and reticles drift on their own layer, against the mesh, so the two read at different depths. */}
       <svg className="signal-layer signal-layer--accents" viewBox={VIEW} preserveAspectRatio="xMidYMid slice">
+        <defs>
+          <filter id="mesh-glow" x="-5%" y="-5%" width="110%" height="110%">
+            <feGaussianBlur stdDeviation="3.5" />
+          </filter>
+        </defs>
         <g filter="url(#mesh-glow)" opacity=".35">
           <path d={TARGET_DOTS} fill="#A167A5" stroke="#A167A5" strokeWidth="3" />
           <path d={TARGET_RINGS} fill="none" stroke="#A167A5" strokeWidth="4" />
